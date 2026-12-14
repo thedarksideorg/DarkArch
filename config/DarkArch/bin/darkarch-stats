@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+STATE="/tmp/darkarch-stats-${UID}.prev"
+
+# --- CPU usage delta from /proc/stat ---
+read -r _ u n s i io irq sirq st _ < /proc/stat
+cpu_total=$((u + n + s + i + io + irq + sirq + st))
+cpu_idle=$((i + io))
+
+# --- RAM used / total (GiB) from /proc/meminfo ---
+read -r ram_used ram_total ram_pct < <(awk '
+  /^MemTotal:/     { t = $2 }
+  /^MemAvailable:/ { a = $2 }
+  END {
+    u = t - a
+    printf "%.1f %.1f %d\n", u / 1048576, t / 1048576, (t > 0 ? int((u * 100 / t) + 0.5) : 0)
+  }
+' /proc/meminfo)
+
+# --- Active network interface, link type, & RX/TX bytes ---
+net_iface="$(ip route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')"
+net_type="off"
+rx_now=0
+tx_now=0
+
+if [[ -n "$net_iface" && -r "/sys/class/net/$net_iface/statistics/rx_bytes" ]]; then
+  rx_now="$(< "/sys/class/net/$net_iface/statistics/rx_bytes")"
+  tx_now="$(< "/sys/class/net/$net_iface/statistics/tx_bytes")"
+  if [[ -d "/sys/class/net/$net_iface/wireless" ]]; then
+    net_type="wifi"
+  else
+    net_type="eth"
+  fi
+fi
+
+# --- Compute deltas since previous poll ---
+now_ms="$(date +%s%3N)"
+cpu_pct=0
+rx_bps=0
+tx_bps=0
+
+if [[ -r "$STATE" ]]; then
+  read -r p_ms p_tot p_idl p_rx p_tx < "$STATE" || true
+  dt_ms=$((now_ms - ${p_ms:-0}))
+  d_tot=$((cpu_total - ${p_tot:-0}))
+  d_idl=$((cpu_idle - ${p_idl:-0}))
+  if (( d_tot > 0 )); then
+    cpu_pct=$(( (100 * (d_tot - d_idl)) / d_tot ))
+  fi
+  if (( dt_ms > 100 && rx_now >= ${p_rx:-0} && tx_now >= ${p_tx:-0} )); then
+    rx_bps=$(( ( (rx_now - p_rx) * 1000 ) / dt_ms ))
+    tx_bps=$(( ( (tx_now - p_tx) * 1000 ) / dt_ms ))
+  fi
+fi
+printf '%s %s %s %s %s\n' "$now_ms" "$cpu_total" "$cpu_idle" "$rx_now" "$tx_now" > "$STATE"
+
+fmt_rate() {
+  local b=$1
+  if (( b >= 1048576 )); then
+    awk -v v="$b" 'BEGIN { printf "%.1fM", v / 1048576 }'
+  elif (( b >= 1024 )); then
+    awk -v v="$b" 'BEGIN { printf "%dK", v / 1024 }'
+  else
+    printf '%dB' "$b"
+  fi
+}
+
+rx_str="$(fmt_rate "$rx_bps")"
+tx_str="$(fmt_rate "$tx_bps")"
+
+# --- RTX 3090 temperature & VRAM (GiB) ---
+gpu_temp="--"
+vram_used="0.0"
+vram_total="24.0"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  if gpu_line="$(nvidia-smi --query-gpu=temperature.gpu,memory.used,memory.total --format=csv,noheader,nounits 2>/dev/null | head -n 1)"; then
+    IFS=',' read -r gt vu vt <<< "$gpu_line"
+    gpu_temp="${gt// /}"
+    vram_used="$(awk -v m="${vu// /}" 'BEGIN { printf "%.1f", m / 1024 }')"
+    vram_total="$(awk -v m="${vt// /}" 'BEGIN { printf "%.0f", m / 1024 }')"
+  fi
+fi
+
+# --- Bluetooth power state ---
+bt_on="false"
+if bluetoothctl show 2>/dev/null | grep -q "Powered: yes"; then
+  bt_on="true"
+fi
+
+printf '{"cpu":%d,"ramUsed":"%s","ramTotal":"%s","ramPct":%d,"gpuTemp":"%s","vramUsed":"%s","vramTotal":"%s","rx":"%s","tx":"%s","netType":"%s","btOn":%s}\n' \
+  "$cpu_pct" "$ram_used" "$ram_total" "$ram_pct" "$gpu_temp" "$vram_used" "$vram_total" "$rx_str" "$tx_str" "$net_type" "$bt_on"

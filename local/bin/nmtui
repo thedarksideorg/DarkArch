@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+env_file="$HOME/.config/DarkArch/current/nmtui.env"
+[[ -r "$env_file" ]] && source "$env_file"
+exec /usr/bin/nmtui "$@"

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+THEMES_DIR="$HOME/.config/DarkArch/themes"
+ACTIVE="$(darkarch-theme --current 2>/dev/null || echo "")"
+
+choices=""
+for dir in "$THEMES_DIR"/*/; do
+  [[ -f "${dir}theme.conf" ]] || continue
+  id="$(basename "$dir")"
+  if [[ "$id" == "$ACTIVE" ]]; then
+    choices+="● ${id}\n"
+  else
+    choices+="  ${id}\n"
+  fi
+done
+
+selected="$(printf '%b' "$choices" | walker --dmenu -p "DarkArch Theme" || true)"
+selected="${selected#● }"
+selected="${selected#  }"
+
+if [[ -n "$selected" ]]; then
+  exec "$HOME/.config/DarkArch/bin/darkarch-theme" "$selected"
+fi

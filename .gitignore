@@ -1,0 +1,21 @@
+# Backups & editor junk
+*.bak
+*.bak.*
+*~
+.DS_Store
+__pycache__/
+
+# Machine-local monitor overrides
+config/hypr/monitors-local.lua
+config/hypr/hosts/
+
+# Personal / local-only helper scripts
+config/DarkArch/bin/darkside-gen-test-wallpapers
+sync-from-live.sh
+
+# Generated runtime configs & DarkArch theme state (rebuilt per machine by darkarch-theme)
+config/hypr/hyprpaper.conf
+config/hypr/hyprlock.conf
+config/DarkArch/cache/
+config/DarkArch/current
+config/DarkArch/theme.json

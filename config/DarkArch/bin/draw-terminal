@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Draw a selection box with slurp (outputs logical x y w h); exit quietly on Escape/cancel
+geom="$(slurp -b 1a1b2666 -c 7aa2f7ff -w 2 -f '%x %y %w %h' 2>/dev/null)" || exit 0
+read -r x y w h <<< "$geom"
+
+# Ignore accidental tiny clicks
+if (( w < 200 || h < 120 )); then
+    exit 0
+fi
+
+# Subtract focused monitor origin so placement stays accurate with multi-monitor layouts
+read -r mon_x mon_y <<< "$(hyprctl monitors -j | jq -r '.[] | select(.focused == true) | "\(.x) \(.y)"')"
+rel_x=$(( x - mon_x ))
+rel_y=$(( y - mon_y ))
+
+hyprctl dispatch "hl.dsp.exec_cmd(\"kitty\", { float = true, move = { ${rel_x}, ${rel_y} }, size = { ${w}, ${h} } })"
